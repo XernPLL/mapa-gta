@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <title>Mapa z punktami</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+    }
+    body {
+      display: flex;
+      font-family: sans-serif;
+    }
+    #sidebar {
+      width: 260px;
+      background: #f4f4f4;
+      border-right: 1px solid #ccc;
+      padding: 8px;
+      box-sizing: border-box;
+      overflow-y: auto;
+    }
+    #map {
+      flex: 1;
+      height: 100vh;
+      background: #ddd;
+    }
+    .punkt {
+      background: #fff;
+      border: 1px solid #ddd;
+      margin-bottom: 6px;
+      padding: 6px;
+      border-radius: 4px;
+    }
+    .punkt-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+      cursor: pointer;
+    }
+    .btn-row {
+      display: flex;
+      gap: 4px;
+    }
+    button {
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <h3>Punkty</h3>
+    <p style="font-size: 12px; margin-top:0;">
+      Kliknij na mapę by dodać punkt. Punkty zapisują się w tej przeglądarce.
+    </p>
+    <div id="points-list"></div>
+  </div>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // nazwa pliku z obrazem
+    const IMAGE_SRC = 'map.png';
+
+    // klucz do localStorage
+    const STORAGE_KEY = 'mapa-punkty-v1';
+
+    // tu będziemy trzymać marker-y Leafleta po id
+    const markerById = {};
+
+    // wczytaj obraz
+    const img = new Image();
+    img.src = IMAGE_SRC;
+
+    img.onload = function() {
+      const w = img.width;
+      const h = img.height;
+
+      const map = L.map('map', {
+        crs: L.CRS.Simple,
+        minZoom: -2
+      });
+
+      const bounds = [[0, 0], [h, w]];
+      L.imageOverlay(IMAGE_SRC, bounds).addTo(map);
+      map.fitBounds(bounds);
+
+      // wczytaj punkty z localStorage
+      let points = loadPoints();
+
+      // narysuj istniejące
+      points.forEach(p => {
+        createMarker(p, map);
+      });
+
+      renderList(points, map);
+
+      // klik na mapie - dodaj punkt
+      map.on('click', e => {
+        const { lat, lng } = e.latlng;
+        const text = prompt('Opis punktu - możesz wkleić link do posta:');
+        if (!text) return;
+
+        const newPoint = {
+          id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+          x: Math.round(lng),
+          y: Math.round(lat),
+          opis: text
+        };
+        points.push(newPoint);
+        savePoints(points);
+        createMarker(newPoint, map);
+        renderList(points, map);
+      });
+
+      // funkcje pomocnicze
+
+      function createMarker(point, map) {
+        const m = L.marker([point.y, point.x]).addTo(map).bindPopup(point.opis);
+        markerById[point.id] = m;
+      }
+
+      function renderList(points, map) {
+        const container = document.getElementById('points-list');
+        container.innerHTML = '';
+        if (!points.length) {
+          container.innerHTML = '<p style="font-size:12px;color:#666;">Brak punktów.</p>';
+          return;
+        }
+        points.forEach(p => {
+          const div = document.createElement('div');
+          div.className = 'punkt';
+
+          const title = document.createElement('div');
+          title.className = 'punkt-title';
+          title.textContent = p.opis.slice(0, 40) + (p.opis.length > 40 ? '...' : '');
+          title.onclick = () => {
+            // pokaż popup na mapie
+            const m = markerById[p.id];
+            if (m) {
+              m.openPopup();
+              map.setView([p.y, p.x], map.getZoom());
+            }
+          };
+
+          const coords = document.createElement('div');
+          coords.style.fontSize = '11px';
+          coords.style.color = '#555';
+          coords.textContent = `x: ${p.x}, y: ${p.y}`;
+
+          const btnRow = document.createElement('div');
+          btnRow.className = 'btn-row';
+
+          const editBtn = document.createElement('button');
+          editBtn.textContent = 'Edytuj';
+          editBtn.onclick = () => {
+            const nowy = prompt('Nowy opis punktu:', p.opis);
+            if (nowy) {
+              p.opis = nowy;
+              // zaktualizuj marker
+              const m = markerById[p.id];
+              if (m) m.bindPopup(p.opis);
+              savePoints(points);
+              renderList(points, map);
+            }
+          };
+
+          const delBtn = document.createElement('button');
+          delBtn.textContent = 'Usuń';
+          delBtn.onclick = () => {
+            if (!confirm('Usunąć punkt?')) return;
+            // usuń z tablicy
+            const idx = points.findIndex(pp => pp.id === p.id);
+            if (idx !== -1) points.splice(idx, 1);
+            // usuń marker
+            const m = markerById[p.id];
+            if (m) {
+              map.removeLayer(m);
+              delete markerById[p.id];
+            }
+            savePoints(points);
+            renderList(points, map);
+          };
+
+          btnRow.appendChild(editBtn);
+          btnRow.appendChild(delBtn);
+
+          div.appendChild(title);
+          div.appendChild(coords);
+          div.appendChild(btnRow);
+
+          container.appendChild(div);
+        });
+      }
+
+      function loadPoints() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return [];
+          return JSON.parse(raw);
+        } catch (e) {
+          console.warn('Nie mogę wczytać punktów', e);
+          return [];
+        }
+      }
+
+      function savePoints(points) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(points));
+      }
+    };
+
+    img.onerror = function() {
+      document.getElementById('map').innerText =
+        'Nie mogę załadować map.png - wrzuć obraz obok index.html i nazwij go "map.png"';
+    };
+  </script>
+</body>
+</html>
